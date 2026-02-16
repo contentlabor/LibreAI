@@ -1,1 +1,38 @@
-# Placeholder: docker-compose.yml for AI Control Layer.
+services:
+  mongodb:
+    image: mongo:7
+    container_name: libreai-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME:-ai_control_layer}
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - control-layer-net
+
+  control-layer:
+    build:
+      context: ./apps/control_layer
+      dockerfile: Dockerfile
+    container_name: libreai-control-layer
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      CONTROL_LAYER_PORT: ${CONTROL_LAYER_PORT:-8001}
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017}
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-ai_control_layer}
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001
+    ports:
+      - "${CONTROL_LAYER_PORT:-8001}:8001"
+    depends_on:
+      - mongodb
+    networks:
+      - control-layer-net
+
+networks:
+  control-layer-net:
+    driver: bridge
+
+volumes:
+  mongo_data:
