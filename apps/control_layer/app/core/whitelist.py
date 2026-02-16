@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-ALLOWED_MODELS = {"gpt-4o-mini"}
+# Temporary: added for LibreChat compatibility; will tighten later.
+ALLOWED_MODELS = {
+    "gpt-4o-mini",
+    "gpt-4o",
+    "gpt-4.1-mini",
+    "gpt-4.1",
+    "gpt-5.2",
+}
 
 
 def is_model_allowed(model: str) -> bool:

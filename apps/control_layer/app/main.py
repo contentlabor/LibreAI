@@ -68,8 +68,14 @@ def health() -> dict[str, str]:
 
 
 @app.get("/v1/models")
-def list_models() -> list[dict[str, str]]:
-    return [{"id": model_id, "object": "model"} for model_id in sorted(ALLOWED_MODELS)]
+def list_models() -> dict[str, Any]:
+    return {
+        "object": "list",
+        "data": [
+            {"id": model_id, "object": "model", "owned_by": "openai"}
+            for model_id in sorted(ALLOWED_MODELS)
+        ],
+    }
 
 
 @app.post("/v1/chat/completions")
