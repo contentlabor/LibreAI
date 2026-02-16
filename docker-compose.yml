@@ -25,6 +25,10 @@ services:
       MAX_INPUT_CHARS: ${MAX_INPUT_CHARS:-4000}
       MAX_MESSAGES: ${MAX_MESSAGES:-20}
       MAX_OUTPUT_TOKENS: ${MAX_OUTPUT_TOKENS:-512}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      USE_CF_AI_GATEWAY: ${USE_CF_AI_GATEWAY:-false}
+      CF_GATEWAY_BASE_URL: ${CF_GATEWAY_BASE_URL:-}
     command: uvicorn app.main:app --host 0.0.0.0 --port 8001
     ports:
       - "${CONTROL_LAYER_PORT:-8001}:8001"

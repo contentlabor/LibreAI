@@ -3,26 +3,24 @@
 from __future__ import annotations
 
 import time
-import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from app.config import settings
 from app.core.whitelist import ALLOWED_MODELS, is_model_allowed
 from app.models.schemas import (
     ChatCompletionRequest,
-    ChatCompletionResponse,
-    Choice,
-    ResponseMessage,
-    Usage,
 )
+from app.providers.openai_provider import OpenAIProvider, ProviderError
 from app.services.audit_service import AuditService
 
 app = FastAPI(title="AI Control Layer")
 audit_service = AuditService(settings.mongo_uri, settings.mongo_db_name)
+openai_provider = OpenAIProvider()
 
 
 def _estimated_tokens(char_count: int) -> int:
@@ -31,7 +29,13 @@ def _estimated_tokens(char_count: int) -> int:
     return max(1, char_count // 4) if char_count > 0 else 0
 
 
-def _error_response(message: str, code: str, status_code: int, param: str | None = None) -> JSONResponse:
+def _error_response(
+    message: str,
+    code: str,
+    status_code: int,
+    param: str | None = None,
+    error_type: str = "invalid_request_error",
+) -> JSONResponse:
     """Return OpenAI-compatible error payload."""
 
     return JSONResponse(
@@ -39,11 +43,22 @@ def _error_response(message: str, code: str, status_code: int, param: str | None
         content={
             "error": {
                 "message": message,
-                "type": "invalid_request_error",
+                "type": error_type,
                 "param": param,
                 "code": code,
             }
         },
+    )
+
+
+def _provider_error_response(error: ProviderError) -> JSONResponse:
+    """Map provider adapter failures to OpenAI-style error payload."""
+
+    return _error_response(
+        message=error.message,
+        code=error.code,
+        status_code=error.status_code,
+        error_type=error.error_type,
     )
 
 
@@ -58,11 +73,12 @@ def list_models() -> list[dict[str, str]]:
 
 
 @app.post("/v1/chat/completions")
-def chat_completions(payload: dict) -> JSONResponse:
+async def chat_completions(payload: dict[str, Any]):
     start = time.perf_counter()
     request_model = payload.get("model") if isinstance(payload, dict) else None
     request_messages = payload.get("messages") if isinstance(payload, dict) else []
     requested_max_tokens = payload.get("max_tokens") if isinstance(payload, dict) else None
+    request_stream = bool(payload.get("stream")) if isinstance(payload, dict) else False
     request_input_chars = (
         sum(len(str(message.get("content", ""))) for message in request_messages if isinstance(message, dict))
         if isinstance(request_messages, list)
@@ -84,6 +100,7 @@ def chat_completions(payload: dict) -> JSONResponse:
             "model": request_model,
             "request_message_count": len(request_messages) if isinstance(request_messages, list) else 0,
             "request_input_chars": request_input_chars,
+            "stream": request_stream,
             "requested_max_tokens": requested_max_tokens,
             "response_output_chars": response_output_chars,
             "estimated_input_tokens": _estimated_tokens(request_input_chars),
@@ -111,22 +128,7 @@ def chat_completions(payload: dict) -> JSONResponse:
             code="invalid_request",
             status_code=400,
         )
-
-    if request.stream:
-        error_message = "stream=true is not supported in Milestone 1"
-        write_audit(
-            status="error",
-            response_output_chars=0,
-            estimated_output_tokens=0,
-            error_code="stream_not_supported",
-            error_message=error_message,
-        )
-        return _error_response(
-            message=error_message,
-            code="stream_not_supported",
-            status_code=400,
-            param="stream",
-        )
+    request_stream = request.stream
 
     if not is_model_allowed(request.model):
         error_message = f"Model '{request.model}' is not allowed"
@@ -193,29 +195,96 @@ def chat_completions(payload: dict) -> JSONResponse:
             param="max_tokens",
         )
 
-    output_text = "This is a dummy response from the AI Control Layer."
-    output_chars = len(output_text)
-    output_tokens = _estimated_tokens(output_chars)
-    usage = Usage(
-        prompt_tokens=_estimated_tokens(input_chars),
-        completion_tokens=output_tokens,
-        total_tokens=_estimated_tokens(input_chars) + output_tokens,
-    )
-    response = ChatCompletionResponse(
-        id=f"chatcmpl-{uuid.uuid4().hex[:24]}",
-        created=int(time.time()),
-        model=request.model,
-        choices=[
-            Choice(
-                message=ResponseMessage(content=output_text),
+    if request.stream:
+        try:
+            stream_iterator = openai_provider.stream_chat_completions(payload)
+            first_chunk = await anext(stream_iterator)
+            streamed_bytes = len(first_chunk)
+        except StopAsyncIteration:
+            stream_iterator = None
+            first_chunk = b""
+            streamed_bytes = 0
+        except ProviderError as exc:
+            write_audit(
+                status="error",
+                response_output_chars=0,
+                estimated_output_tokens=0,
+                error_code=exc.code,
+                error_message=exc.message,
             )
-        ],
-        usage=usage,
-    )
+            return _provider_error_response(exc)
+
+        async def sse_passthrough():
+            nonlocal streamed_bytes
+            stream_status = "ok"
+            stream_error_code: str | None = None
+            stream_error_message: str | None = None
+            try:
+                if first_chunk:
+                    yield first_chunk
+                if stream_iterator is not None:
+                    async for chunk in stream_iterator:
+                        streamed_bytes += len(chunk)
+                        yield chunk
+            except ProviderError as exc:
+                stream_status = "error"
+                stream_error_code = exc.code
+                stream_error_message = exc.message
+                raise
+            finally:
+                write_audit(
+                    status=stream_status,
+                    response_output_chars=streamed_bytes,
+                    estimated_output_tokens=_estimated_tokens(streamed_bytes),
+                    error_code=stream_error_code,
+                    error_message=stream_error_message,
+                )
+
+        return StreamingResponse(
+            sse_passthrough(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    try:
+        upstream_response = await openai_provider.chat_completions(payload)
+    except ProviderError as exc:
+        write_audit(
+            status="error",
+            response_output_chars=0,
+            estimated_output_tokens=0,
+            error_code=exc.code,
+            error_message=exc.message,
+        )
+        return _provider_error_response(exc)
+
+    usage_obj = upstream_response.get("usage") if isinstance(upstream_response, dict) else None
+    completion_tokens = usage_obj.get("completion_tokens") if isinstance(usage_obj, dict) else None
+    if isinstance(completion_tokens, int):
+        output_tokens = max(0, completion_tokens)
+        output_chars = output_tokens * 4
+    else:
+        content_parts: list[str] = []
+        choices = upstream_response.get("choices", []) if isinstance(upstream_response, dict) else []
+        if isinstance(choices, list):
+            for choice in choices:
+                if not isinstance(choice, dict):
+                    continue
+                message = choice.get("message")
+                if isinstance(message, dict):
+                    content = message.get("content")
+                    if isinstance(content, str):
+                        content_parts.append(content)
+        output_chars = len("".join(content_parts))
+        output_tokens = _estimated_tokens(output_chars)
 
     write_audit(
         status="ok",
         response_output_chars=output_chars,
         estimated_output_tokens=output_tokens,
     )
-    return JSONResponse(status_code=200, content=response.model_dump())
+    return JSONResponse(status_code=200, content=upstream_response)

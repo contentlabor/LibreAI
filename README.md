@@ -22,7 +22,7 @@ curl http://localhost:8001/health
 curl http://localhost:8001/v1/models
 ```
 
-### Chat completion (Milestone 1)
+### Chat completion (Milestone 2)
 
 ```bash
 curl -X POST http://localhost:8001/v1/chat/completions \
@@ -37,8 +37,23 @@ curl -X POST http://localhost:8001/v1/chat/completions \
   }'
 ```
 
-Milestone 1 note:
-- `stream=true` returns `400` (streaming will be implemented in Milestone 2)
+### Chat completion streaming (SSE passthrough)
+
+```bash
+curl -N -X POST http://localhost:8001/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-4o-mini",
+    "messages": [
+      {"role": "user", "content": "Write a short haiku about engineering."}
+    ],
+    "stream": true,
+    "max_tokens": 120
+  }'
+```
+
+Streaming note:
+- SSE is passed through from upstream (`text/event-stream`) without response transformation.
 
 Expected responses:
 - `/health` returns `{"status":"ok"}`
