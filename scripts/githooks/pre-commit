@@ -1,0 +1,12 @@
+#!/bin/sh
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/verify_precommit.ps1
+status=$?
+
+if [ $status -ne 0 ]; then
+  echo "pre-commit: checks failed"
+  exit $status
+fi
+
+exit 0
+

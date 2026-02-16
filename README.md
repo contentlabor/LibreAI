@@ -58,3 +58,28 @@ Streaming note:
 Expected responses:
 - `/health` returns `{"status":"ok"}`
 - `/v1/models` returns a model list payload
+
+## Dev: install git hooks
+
+Install the versioned pre-commit hook:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install_git_hooks.ps1
+```
+
+## Verify pre-commit gate
+
+Manual run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/verify_precommit.ps1
+```
+
+Secrets gate test (`.env` must be blocked):
+
+```powershell
+git add .env
+git commit -m "test pre-commit"
+```
+
+Expected result: commit is blocked with a `FAIL` message from the pre-commit checks.
