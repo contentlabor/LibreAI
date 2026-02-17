@@ -1,0 +1,69 @@
+{
+  "repo": "LibreAI",
+  "branch": "dev",
+  "commit": "e6da1a4872a86d18a92cb2ddb82e40e8ba9defad",
+  "generated_at": "2026-02-17T11:55:11+00:00",
+  "input_hashes": {
+    ".env.example": "6455d166cc140047a777b26cb5ba10fb8733522111dd835303b5750d904cba9c",
+    "ADR/0001-control-layer-boundary.md": "017728dc070a138c10d4e38f736d9a918228ce92ccd218ab64f627cda74f578e",
+    "BACKLOG.md": "5b7f3bcd6c9573eb43251ad40d2a2c25f18474d2ceda5bc542d7407a712ff51b",
+    "PROJECT_BLUEPRINT.md": "5a9f5df5110ecc9c505788afaeba4d6d807cd86e64c64bb5a7b54002b4fdbddf",
+    "apps/control_layer/app/config.py": "4e6ba4146c76581a43de789561bedfd3e534591b517970a64c93e0892a7c1025",
+    "apps/control_layer/app/core/whitelist.py": "bc4152c453255e9df1a5131a3af6d5c11dec43e0c9b9adcabb5a398b436539a1",
+    "apps/control_layer/app/main.py": "6adf348db62c4aebc7e50a47bd9b58e0e746371b8dbb4e27ce3645963ddd734a",
+    "apps/control_layer/app/models/schemas.py": "8b87973e5c080b96241c9b0364150cf100f4a6812ad3a340b26a1d414bde8ccc",
+    "apps/control_layer/app/providers/anthropic_provider.py": "5d4cca810fb58f1d1aa30e881f6ae71c950398a05348855b4b64db13a2ca77e3",
+    "apps/control_layer/app/providers/gemini_provider.py": "f097d4424bebde176816e302097f91524fb720a24663f1804ceb65c6f98bbbb0",
+    "apps/control_layer/app/providers/openai_provider.py": "79df0b5b5b997a3532be5a18a9f4d2c9ac7acb6fd7c4b94f84514575d6059852",
+    "apps/control_layer/app/routes/chat.py": "f4fb0d62acc0cd58da001bc282ba7c20d95e675b8444a3ed853d5a2c79d1c2dd",
+    "apps/control_layer/app/routes/models.py": "00717dea3a7456d98f2059ab86070a6bd6bc8b585d245116611509486690fe44",
+    "apps/control_layer/app/services/audit_service.py": "2906a9251027ba3581cf3fefd3a401b61b6b721ba58e62de425f55e933ecdfdb",
+    "apps/control_layer/app/services/memory_service.py": "d3fc3d403e090f56f5eaa61c8562fa53468aa7e7496d7e5913f08a8748c4c1c9",
+    "apps/control_layer/app/services/policy_engine.py": "3ec982a8495b3c1c87b3c5338d0676b6af9a28cb41f92ec7e025d186f4dd661b",
+    "apps/control_layer/requirements.txt": "1f8c31a19c9e728859f87e87e5db7762053425b8ff176e290f8689840864ef21",
+    "docker-compose.yml": "c853e8e9aa5ab1c16056298b521a82286d962075e04e4c5c129784c351f92155"
+  },
+  "artifacts": [
+    "docs/_ai_context/README.md",
+    "docs/_ai_context/L1_architecture_snapshot.md",
+    "docs/_ai_context/L2_subsystems/gateway.md",
+    "docs/_ai_context/L2_subsystems/audit.md",
+    "docs/_ai_context/L2_subsystems/providers.md",
+    "docs/_ai_context/L2_subsystems/cost_guardrails.md",
+    "docs/_ai_context/L2_subsystems/deployment.md",
+    "docs/_ai_context/L2_subsystems/librechat_integration.md",
+    "docs/_ai_context/adr_summary.md",
+    "docs/_ai_context/dependencies.json",
+    "docs/_ai_context/index.json",
+    "docs/_ai_context/changelog.md"
+  ],
+  "signals": {
+    "endpoints": [
+      "GET /health",
+      "GET /v1/models",
+      "POST /v1/chat/completions"
+    ],
+    "env_keys": [
+      "CF_GATEWAY_BASE_URL",
+      "MAX_INPUT_CHARS",
+      "MAX_MESSAGES",
+      "MAX_OUTPUT_TOKENS",
+      "MONGO_DB_NAME",
+      "MONGO_URI",
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL"
+    ],
+    "whitelist_models": [
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini",
+      "gpt-5.2"
+    ],
+    "providers": [
+      "anthropic_provider.py",
+      "gemini_provider.py",
+      "openai_provider.py"
+    ]
+  }
+}

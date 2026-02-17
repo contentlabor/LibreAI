@@ -1,0 +1,15 @@
+{
+  "generated_at": "2026-02-17T11:55:11+00:00",
+  "python_requirements": [
+    "fastapi==0.115.6",
+    "httpx==0.28.1",
+    "pymongo==4.10.1",
+    "uvicorn[standard]==0.34.0"
+  ],
+  "docker_images": [
+    {
+      "service": "mongodb",
+      "image": "mongo:7"
+    }
+  ]
+}

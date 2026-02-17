@@ -83,3 +83,15 @@ git commit -m "test pre-commit"
 ```
 
 Expected result: commit is blocked with a `FAIL` message from the pre-commit checks.
+
+## AI Context Snapshot
+
+How to regenerate from repo root:
+
+```bash
+python scripts/build_ai_context.py
+```
+
+What to upload to an AI assistant:
+- Always: `docs/_ai_context/L1_architecture_snapshot.md` + `docs/_ai_context/changelog.md`
+- Plus selected: `docs/_ai_context/L2_subsystems/*.md`
