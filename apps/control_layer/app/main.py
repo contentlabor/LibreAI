@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from app.config import settings
+from app.config import settings, validate_tenant_metadata
 from app.core.whitelist import ALLOWED_MODELS, is_model_allowed
 from app.models.schemas import (
     ChatCompletionRequest,
@@ -21,6 +21,13 @@ from app.services.audit_service import AuditService
 app = FastAPI(title="AI Control Layer")
 audit_service = AuditService(settings.mongo_uri, settings.mongo_db_name)
 openai_provider = OpenAIProvider()
+
+
+@app.on_event("startup")
+def startup_validate_settings() -> None:
+    """Validate required tenant metadata in strict mode during service startup."""
+
+    validate_tenant_metadata(settings)
 
 
 def _estimated_tokens(char_count: int) -> int:
@@ -93,6 +100,7 @@ async def chat_completions(payload: dict[str, Any]):
 
     def write_audit(
         *,
+        event_type: str,
         status: str,
         response_output_chars: int,
         estimated_output_tokens: int,
@@ -101,8 +109,12 @@ async def chat_completions(payload: dict[str, Any]):
     ) -> None:
         duration_ms = int((time.perf_counter() - start) * 1000)
         event = {
-            "event_type": "chat_completion",
-            "timestamp": datetime.now(UTC).isoformat(),
+            "event_type": event_type,
+            "ts": datetime.now(UTC).isoformat(),
+            "audit_schema_version": 1,
+            "tenant_id": settings.tenant_id,
+            "instance_id": settings.instance_id,
+            "deployment_env": settings.deployment_env,
             "model": request_model,
             "request_message_count": len(request_messages) if isinstance(request_messages, list) else 0,
             "request_input_chars": request_input_chars,
@@ -123,6 +135,7 @@ async def chat_completions(payload: dict[str, Any]):
     except ValidationError as exc:
         error_message = "Invalid request payload"
         write_audit(
+            event_type="chat_completion_error",
             status="error",
             response_output_chars=0,
             estimated_output_tokens=0,
@@ -139,6 +152,7 @@ async def chat_completions(payload: dict[str, Any]):
     if not is_model_allowed(request.model):
         error_message = f"Model '{request.model}' is not allowed"
         write_audit(
+            event_type="chat_completion_guardrail_fail",
             status="error",
             response_output_chars=0,
             estimated_output_tokens=0,
@@ -156,6 +170,7 @@ async def chat_completions(payload: dict[str, Any]):
     if len(request.messages) > settings.max_messages:
         error_message = f"messages count exceeds MAX_MESSAGES ({settings.max_messages})"
         write_audit(
+            event_type="chat_completion_guardrail_fail",
             status="error",
             response_output_chars=0,
             estimated_output_tokens=0,
@@ -172,6 +187,7 @@ async def chat_completions(payload: dict[str, Any]):
     if input_chars > settings.max_input_chars:
         error_message = f"input size exceeds MAX_INPUT_CHARS ({settings.max_input_chars})"
         write_audit(
+            event_type="chat_completion_guardrail_fail",
             status="error",
             response_output_chars=0,
             estimated_output_tokens=0,
@@ -188,6 +204,7 @@ async def chat_completions(payload: dict[str, Any]):
     if request.max_tokens is not None and request.max_tokens > settings.max_output_tokens:
         error_message = f"max_tokens exceeds MAX_OUTPUT_TOKENS ({settings.max_output_tokens})"
         write_audit(
+            event_type="chat_completion_guardrail_fail",
             status="error",
             response_output_chars=0,
             estimated_output_tokens=0,
@@ -212,6 +229,7 @@ async def chat_completions(payload: dict[str, Any]):
             streamed_bytes = 0
         except ProviderError as exc:
             write_audit(
+                event_type="chat_completion_error",
                 status="error",
                 response_output_chars=0,
                 estimated_output_tokens=0,
@@ -239,6 +257,7 @@ async def chat_completions(payload: dict[str, Any]):
                 raise
             finally:
                 write_audit(
+                    event_type="chat_completion_stream_close",
                     status=stream_status,
                     response_output_chars=streamed_bytes,
                     estimated_output_tokens=_estimated_tokens(streamed_bytes),
@@ -260,6 +279,7 @@ async def chat_completions(payload: dict[str, Any]):
         upstream_response = await openai_provider.chat_completions(payload)
     except ProviderError as exc:
         write_audit(
+            event_type="chat_completion_error",
             status="error",
             response_output_chars=0,
             estimated_output_tokens=0,
@@ -289,6 +309,7 @@ async def chat_completions(payload: dict[str, Any]):
         output_tokens = _estimated_tokens(output_chars)
 
     write_audit(
+        event_type="chat_completion_success",
         status="ok",
         response_output_chars=output_chars,
         estimated_output_tokens=output_tokens,

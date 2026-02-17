@@ -36,6 +36,7 @@ _upload/
 # Local ops / personal artifacts (do not commit)
 tasks.json
 projects/
+project_log.md
 docs/librechat history.json
 docs/*.docx
 
