@@ -4,14 +4,34 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+
+class ContentPart(BaseModel):
+    """Single content part in multimodal-compatible message format (V1 text-only)."""
+
+    type: str
+    text: str | None = None
 
 
 class ChatMessage(BaseModel):
     """Single chat message in OpenAI-compatible format."""
 
     role: Literal["system", "user", "assistant", "tool"]
-    content: str = Field(min_length=1)
+    content: str | list[ContentPart]
+
+    @model_validator(mode="after")
+    def validate_content_shape(self) -> "ChatMessage":
+        """Ensure message content is non-empty for both string and parts formats."""
+
+        if isinstance(self.content, str):
+            if not self.content.strip():
+                raise ValueError("content must be a non-empty string")
+            return self
+
+        if len(self.content) == 0:
+            raise ValueError("content parts list must not be empty")
+        return self
 
 
 class ChatCompletionRequest(BaseModel):

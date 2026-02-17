@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -21,6 +22,8 @@ from app.services.audit_service import AuditService
 app = FastAPI(title="AI Control Layer")
 audit_service = AuditService(settings.mongo_uri, settings.mongo_db_name)
 openai_provider = OpenAIProvider()
+logger = logging.getLogger(__name__)
+request_logger = logging.getLogger("uvicorn.error")
 
 
 @app.on_event("startup")
@@ -115,6 +118,92 @@ def _provider_error_response(error: ProviderError) -> JSONResponse:
     )
 
 
+def _truncate_preview(value: str, max_chars: int = 50) -> str:
+    """Return max-length preview for debug-safe logging."""
+
+    if len(value) <= max_chars:
+        return value
+    return f"{value[:max_chars]}…"
+
+
+def _content_type_name(content: Any) -> str:
+    """Map content runtime type to compact label for debug logs."""
+
+    if isinstance(content, str):
+        return "str"
+    if isinstance(content, list):
+        return "list"
+    if isinstance(content, dict):
+        return "dict"
+    return type(content).__name__
+
+
+def _summarize_messages_for_debug(messages: Any) -> list[dict[str, Any]]:
+    """Return PII-minimized summary for incoming request logging."""
+
+    if not isinstance(messages, list):
+        return []
+
+    summary: list[dict[str, Any]] = []
+    for item in messages:
+        if not isinstance(item, dict):
+            summary.append({"role": None, "content_type": type(item).__name__})
+            continue
+
+        role = item.get("role")
+        content = item.get("content")
+        message_summary: dict[str, Any] = {
+            "role": role,
+            "content_type": _content_type_name(content),
+        }
+
+        if isinstance(content, str):
+            message_summary["preview"] = _truncate_preview(content)
+        elif isinstance(content, list):
+            part_types: list[str] = []
+            text_preview_parts: list[str] = []
+            for part in content:
+                if isinstance(part, dict):
+                    part_type = part.get("type")
+                    part_types.append(part_type if isinstance(part_type, str) else type(part_type).__name__)
+                    text_value = part.get("text")
+                    if isinstance(text_value, str) and len("".join(text_preview_parts)) < 50:
+                        text_preview_parts.append(text_value)
+                else:
+                    part_types.append(type(part).__name__)
+            message_summary["part_types"] = part_types
+            if text_preview_parts:
+                message_summary["preview"] = _truncate_preview("".join(text_preview_parts))
+        elif isinstance(content, dict):
+            text_value = content.get("text")
+            if isinstance(text_value, str):
+                message_summary["preview"] = _truncate_preview(text_value)
+
+        summary.append(message_summary)
+
+    return summary
+
+
+def _normalize_content_to_text(content: Any) -> str:
+    """Normalize message content to plain text for V1 provider compatibility."""
+
+    if isinstance(content, str):
+        return content
+
+    if isinstance(content, list):
+        text_parts: list[str] = []
+        for part in content:
+            part_type = part.type
+            if part_type != "text":
+                raise ValueError(f"unsupported content part type: {part_type}")
+            if not isinstance(part.text, str):
+                raise ValueError("unsupported content part type: text")
+            text_parts.append(part.text)
+        return "".join(text_parts)
+
+    raise ValueError(f"unsupported content type: {type(content).__name__}")
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -134,15 +223,17 @@ def list_models() -> dict[str, Any]:
 @app.post("/v1/chat/completions")
 async def chat_completions(payload: dict[str, Any]):
     start = time.perf_counter()
+    raw_messages = payload.get("messages") if isinstance(payload, dict) else None
+    request_logger.info(
+        "[debug] Incoming /v1/chat/completions messages summary: %s",
+        _summarize_messages_for_debug(raw_messages),
+    )
+
     request_model = payload.get("model") if isinstance(payload, dict) else None
     request_messages = payload.get("messages") if isinstance(payload, dict) else []
     requested_max_tokens = payload.get("max_tokens") if isinstance(payload, dict) else None
     request_stream = bool(payload.get("stream")) if isinstance(payload, dict) else False
-    request_input_chars = (
-        sum(len(str(message.get("content", ""))) for message in request_messages if isinstance(message, dict))
-        if isinstance(request_messages, list)
-        else 0
-    )
+    request_input_chars = 0
 
     def write_audit(
         *,
@@ -209,7 +300,42 @@ async def chat_completions(payload: dict[str, Any]):
             code="invalid_request",
             status_code=400,
         )
+
+    normalized_messages: list[dict[str, str]] = []
+    try:
+        for message in request.messages:
+            normalized_messages.append(
+                {
+                    "role": message.role,
+                    "content": _normalize_content_to_text(message.content),
+                }
+            )
+    except ValueError as exc:
+        error_message = str(exc)
+        error_code = "unsupported_content_part_type" if "unsupported content part type" in error_message else "invalid_content"
+        write_audit(
+            event_type="chat_completion_error",
+            status="error",
+            response_output_chars=0,
+            estimated_output_tokens=0,
+            error_code=error_code,
+            error_message=error_message,
+        )
+        return _error_response(
+            message=error_message,
+            code=error_code,
+            status_code=400,
+            param="messages",
+        )
+
     request_stream = request.stream
+    request_model = request.model
+    request_messages = normalized_messages
+    requested_max_tokens = request.max_tokens
+    request_input_chars = sum(len(message["content"]) for message in normalized_messages)
+
+    normalized_payload = request.model_dump(exclude_none=True)
+    normalized_payload["messages"] = normalized_messages
 
     if not is_model_allowed(request.model):
         error_message = f"Model '{request.model}' is not allowed"
@@ -228,7 +354,7 @@ async def chat_completions(payload: dict[str, Any]):
             param="model",
         )
 
-    input_chars = sum(len(message.content) for message in request.messages)
+    input_chars = request_input_chars
     if len(request.messages) > settings.max_messages:
         error_message = f"messages count exceeds MAX_MESSAGES ({settings.max_messages})"
         write_audit(
@@ -282,7 +408,7 @@ async def chat_completions(payload: dict[str, Any]):
 
     if request.stream:
         try:
-            stream_iterator = openai_provider.stream_chat_completions(payload)
+            stream_iterator = openai_provider.stream_chat_completions(normalized_payload)
             first_chunk = await anext(stream_iterator)
             streamed_bytes = len(first_chunk)
         except StopAsyncIteration:
@@ -338,7 +464,7 @@ async def chat_completions(payload: dict[str, Any]):
         )
 
     try:
-        upstream_response = await openai_provider.chat_completions(payload)
+        upstream_response = await openai_provider.chat_completions(normalized_payload)
     except ProviderError as exc:
         write_audit(
             event_type="chat_completion_error",

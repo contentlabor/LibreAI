@@ -83,17 +83,21 @@ class OpenAIProvider:
         if response.status_code < 400:
             return
 
-        message = response.text
+        message = "Provider request failed"
         code: str | None = None
         error_type: str | None = None
         try:
+            await response.aread()
             payload = response.json()
             error_obj = payload.get("error", {}) if isinstance(payload, dict) else {}
-            message = error_obj.get("message", message)
+            message = error_obj.get("message", response.text or message)
             code = error_obj.get("code")
             error_type = error_obj.get("type")
         except (ValueError, json.JSONDecodeError):
-            pass
+            try:
+                message = response.text or message
+            except Exception:
+                pass
 
         raise self._map_error(
             status_code=response.status_code,
