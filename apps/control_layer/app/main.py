@@ -36,6 +36,52 @@ def _estimated_tokens(char_count: int) -> int:
     return max(1, char_count // 4) if char_count > 0 else 0
 
 
+def build_cost_telemetry(
+    active_settings: Any,
+    request: Any,
+    provider_name: str | None,
+    stream: bool,
+    estimates: dict[str, Any],
+    duration_ms: int | None,
+    effective_base_url: str | None,
+) -> dict[str, Any]:
+    """Build canonical cost telemetry object for audit events (V1-Lite)."""
+
+    request_model: str = "unknown"
+    request_max_tokens: int | None = None
+    if isinstance(request, dict):
+        raw_model = request.get("model")
+        if isinstance(raw_model, str) and raw_model.strip():
+            request_model = raw_model
+        raw_max_tokens = request.get("max_tokens")
+        if isinstance(raw_max_tokens, int):
+            request_max_tokens = raw_max_tokens
+    else:
+        raw_model = getattr(request, "model", None)
+        if isinstance(raw_model, str) and raw_model.strip():
+            request_model = raw_model
+        raw_max_tokens = getattr(request, "max_tokens", None)
+        if isinstance(raw_max_tokens, int):
+            request_max_tokens = raw_max_tokens
+
+    est_input = estimates.get("estimated_input_tokens")
+    est_output = estimates.get("estimated_output_tokens")
+    normalized_provider = provider_name.strip().lower() if isinstance(provider_name, str) and provider_name.strip() else "unknown"
+    normalized_base_url = effective_base_url.strip() if isinstance(effective_base_url, str) and effective_base_url.strip() else None
+
+    return {
+        "model": request_model,
+        "provider": normalized_provider,
+        "stream": bool(stream),
+        "estimated_input_tokens": est_input if isinstance(est_input, int) else None,
+        "estimated_output_tokens": est_output if isinstance(est_output, int) else None,
+        "request_max_tokens": request_max_tokens,
+        "duration_ms": duration_ms if isinstance(duration_ms, int) else None,
+        "cf_gateway_used": bool(getattr(active_settings, "use_cf_ai_gateway", False)),
+        "effective_base_url": normalized_base_url,
+    }
+
+
 def _error_response(
     message: str,
     code: str,
@@ -106,8 +152,23 @@ async def chat_completions(payload: dict[str, Any]):
         estimated_output_tokens: int,
         error_code: str | None = None,
         error_message: str | None = None,
+        audit_request: Any | None = None,
     ) -> None:
         duration_ms = int((time.perf_counter() - start) * 1000)
+        estimated_input_tokens = _estimated_tokens(request_input_chars)
+        request_for_telemetry = audit_request if audit_request is not None else payload
+        cost_telemetry = build_cost_telemetry(
+            active_settings=settings,
+            request=request_for_telemetry,
+            provider_name="openai",
+            stream=request_stream,
+            estimates={
+                "estimated_input_tokens": estimated_input_tokens,
+                "estimated_output_tokens": estimated_output_tokens,
+            },
+            duration_ms=duration_ms,
+            effective_base_url=settings.effective_openai_base_url,
+        )
         event = {
             "event_type": event_type,
             "ts": datetime.now(UTC).isoformat(),
@@ -121,9 +182,10 @@ async def chat_completions(payload: dict[str, Any]):
             "stream": request_stream,
             "requested_max_tokens": requested_max_tokens,
             "response_output_chars": response_output_chars,
-            "estimated_input_tokens": _estimated_tokens(request_input_chars),
+            "estimated_input_tokens": estimated_input_tokens,
             "estimated_output_tokens": estimated_output_tokens,
             "duration_ms": duration_ms,
+            "cost_telemetry": cost_telemetry,
             "status": status,
             "error_code": error_code,
             "error_message": error_message,
