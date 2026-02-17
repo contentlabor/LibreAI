@@ -32,3 +32,17 @@ _upload/
 
 # Archives
 *.zip
+
+# Local ops / personal artifacts (do not commit)
+tasks.json
+projects/
+docs/librechat history.json
+docs/*.docx
+
+# Optional: local working docs (keep local unless explicitly moved to docs/ops)
+docs/session_handoff*
+docs/HANDOFF_TO_CHATGPT_BUSINESS.md
+docs/MIGRATION_CONTEXT.md
+docs/CHECKPOINT_TEMPLATE.md
+docs/DAILY_CHECKLIST.MD
+
